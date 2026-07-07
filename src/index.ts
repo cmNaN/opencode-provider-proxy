@@ -2,11 +2,12 @@ import type { Hooks } from "@opencode-ai/plugin";
 import { fetch as socksFetch } from "netbun";
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 
 const CONFIG_PATH = path.join(
   process.env.XDG_CONFIG_HOME ||
-    path.join(process.env.HOME || "/root", ".config"),
+    path.join(os.homedir(), ".config"),
   "opencode",
   "provider-proxy.json",
 );

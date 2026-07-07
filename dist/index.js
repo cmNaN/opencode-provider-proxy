@@ -453,9 +453,10 @@ y.preconnect = function(J) {
 // src/index.ts
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 var CONFIG_PATH = path.join(
-  process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || "/root", ".config"),
+  process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"),
   "opencode",
   "provider-proxy.json"
 );
