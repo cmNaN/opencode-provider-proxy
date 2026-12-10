@@ -2,124 +2,84 @@
 
 [中文文档](./README_ZH.md)
 
-An [OpenCode](https://opencode.ai) plugin that routes AI provider API requests through a proxy, matched **by hostname**. Useful when some provider endpoints (e.g. `api.githubcopilot.com`) are only reachable through a corporate / regional proxy, while everything else should go direct.
-
-It works for both **static-apiKey** providers (deepseek, openai, …) and **dynamic-token** providers like **GitHub Copilot** (whose OAuth `Bearer` token is injected by OpenCode at request time) — see [How it works](#how-it-works).
+Route selected AI provider hosts through a SOCKS or HTTP CONNECT proxy inside [OpenCode](https://opencode.ai), without changing your system proxy or VPN. Version 2 of this plugin uses the OpenCode V2 server plugin API and was tested with **OpenCode 2.5.1**. OpenCode V1 requires the original plugin.
 
 ## Install
 
-Add the plugin to your OpenCode config at `~/.config/opencode/opencode.json`:
+For a local checkout, run `npm ci` in the repository. The built `dist/index.js` is committed, so rebuilding is needed only after modifying the source. Add the **repository directory** to `plugins` in your global or project `opencode.json(c)`:
 
-```json
+```jsonc
 {
-  "plugin": ["git+https://github.com/cmNaN/opencode-provider-proxy.git"]
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["C:/path/to/opencode-provider-proxy"],
+  "providers": {
+    "openai": {
+      "settings": { "transport": "http" }
+    }
+  }
 }
 ```
 
-OpenCode installs it straight from GitHub on the next start — it clones the repo over HTTPS (no SSH key required) and uses the prebuilt `dist/index.js` committed in the repo, so there is no build step at install time and no npm publish is required. `plugin` is a string array — append to it if you already have other plugins.
+For a fork on GitHub, replace the local path with `github:YOUR-GITHUB-USER/opencode-provider-proxy#COMMIT_SHA`. OpenCode installs the package and its transport dependencies. Replace any previous V1 entry for this plugin; leave other plugin entries in place. Use `/reload` in the TUI and check `opencode plugin list` for `opencode-provider-proxy`.
 
-To pin a version, append a git ref to the same HTTPS URL: `git+https://github.com/cmNaN/opencode-provider-proxy.git#v1.0.0` (tag) or `git+https://github.com/cmNaN/opencode-provider-proxy.git#semver:^1.0.0`.
+The transport setting keeps OpenAI on HTTP (with SSE streaming), including when OpenCode would otherwise select WebSocket. The plugin also selects HTTP for the built-in OpenAI provider when it recognizes a mapped endpoint. Explicit provider configuration can override that default. If another provider you map uses WebSockets, configure `settings.transport: "http"` for it too.
 
-Then create the proxy config (see [Configuration](#configuration)) and restart OpenCode.
+## Configure a proxy
 
-### Local development
+The same `{ "host": "proxyUrl" }` map as V1 is supported. Set `OPENCODE_PROVIDER_PROXY` to a JSON object in the **OpenCode server process's** environment, or write `provider-proxy.json` in `~/.config/opencode/` (`$XDG_CONFIG_HOME/opencode/` if set). The environment variable takes precedence. Run `opencode debug paths config` to locate the config directory.
 
-```bash
-git clone https://github.com/cmNaN/opencode-provider-proxy.git
-cd opencode-provider-proxy
-npm install
-npm run build
-```
-
-Drop (or symlink) the built file into the auto-scanned global plugins directory:
-
-```bash
-cp dist/index.js ~/.config/opencode/plugins/opencode-provider-proxy.js
-# or, to track rebuilds automatically:
-ln -s "$PWD/dist/index.js" ~/.config/opencode/plugins/opencode-provider-proxy.js
-```
-
-OpenCode auto-loads any `*.js` / `*.ts` under `~/.config/opencode/plugins/`, so a local file does **not** need to be listed in the `plugin` array.
-
-## Configuration
-
-The plugin reads its host → proxy map from (in order of precedence):
-
-1. The `OPENCODE_PROVIDER_PROXY` environment variable (a JSON string), or
-2. `~/.config/opencode/provider-proxy.json` (XDG-aware: honors `$XDG_CONFIG_HOME`).
-
-The schema is a flat `{ "hostname": "proxyUrl" }` object. **Keys are hostnames**, values are proxy URLs:
+For OpenAI with an API key:
 
 ```json
 {
-  "api.githubcopilot.com": "http://user:pass@proxy.example.com:63128",
-  "api.deepseek.com": "socks5://127.0.0.1:1080"
+  "api.openai.com": "socks5h://127.0.0.1:1080"
 }
 ```
 
-A request is proxied when its **host** matches a configured key (exact host match). Every other request goes out directly, untouched. The config is read once at startup, so **restart OpenCode after changing it**.
+The port is your existing local SOCKS proxy's listening port. For **Sign in with ChatGPT**, keep `api.openai.com` and add `auth.openai.com` for server-side token exchanges. If you use either **legacy Codex** sign-in, also add `chatgpt.com` for its model endpoint:
 
-Equivalent environment-variable form:
-
-```bash
-export OPENCODE_PROVIDER_PROXY='{"api.githubcopilot.com":"http://user:pass@proxy.example.com:63128"}'
+```json
+{
+  "api.openai.com": "socks5h://127.0.0.1:1080",
+  "auth.openai.com": "socks5h://127.0.0.1:1080",
+  "chatgpt.com": "socks5h://127.0.0.1:1080"
+}
 ```
 
-### Authentication
+The login page opens in your browser and uses the browser's network settings. Temporary standalone verification in PowerShell:
 
-Embed proxy credentials directly in the proxy URL:
-
-```
-http://username:password@proxy.example.com:63128
-socks5://username:password@127.0.0.1:1080
+```powershell
+$env:OPENCODE_PROVIDER_PROXY = '{"api.openai.com":"socks5h://127.0.0.1:1080"}'
+opencode --standalone
 ```
 
-URL-encode special characters in the username/password (e.g. `@` → `%40`, `:` → `%3A`).
+Use `/reload` after editing the proxy file. The file and environment are read when the plugin is initialized; setting a variable in a terminal does not change the environment of an already running background server.
 
-### Supported proxy types
+Host matches are exact and case-insensitive. A key with a port takes precedence over a hostname-only key. To add other providers, use their actual API hostname, such as `api.deepseek.com` or the Copilot API hostname for your account.
 
-| Scheme | Description |
+| Proxy scheme | Behavior |
 | --- | --- |
-| `http` / `https` | HTTP `CONNECT` tunneling proxy |
-| `socks5` / `socks5h` | SOCKS5 (with `socks5h` resolving DNS at the proxy) |
-| `socks4` / `socks4a` | SOCKS4 / SOCKS4a |
-| `socks` | Alias for SOCKS5 |
+| `http`, `https` | HTTP CONNECT, optionally with Basic proxy authentication |
+| `socks5`, `socks5h`, `socks` | SOCKS5; `socks5` resolves locally, `socks5h` and `socks` resolve at the proxy |
+| `socks4`, `socks4a` | SOCKS4 with local IPv4 DNS, or SOCKS4a with proxy DNS |
 
-### Optional debug logging
+Use `http://username:password@proxy.example.com:3128` or `socks5h://username:password@127.0.0.1:1080` for authenticated proxies. URL-encode special characters in credentials, for example `@` as `%40`.
 
-Logging is **off by default**. To enable it, set `OPENCODE_PROVIDER_PROXY_LOG_DIR` to a directory; the plugin creates it (recursively) and writes `<dir>/opencode-provider-proxy-debug.log`. Unset or empty → no log file is written. The `Authorization` token is masked in the log.
+### Coverage and diagnostics
 
-```bash
-export OPENCODE_PROVIDER_PROXY_LOG_DIR="$HOME/.cache/opencode-provider-proxy"
+The V2 session HTTP hook sends the finished request through the selected proxy with its original method, headers, body and provider credentials. It returns the streaming response to OpenCode. A narrow `fetch` interceptor additionally covers requests that call the server's global `fetch`, including OpenAI's server-side token exchanges. HTTP clients that hold an earlier transport reference (some background discovery), provider subprocesses, browser traffic and WebSockets are outside this coverage.
+
+Unmatched requests keep OpenCode's normal transport. A failed proxy request doesn't retry directly, and the proxy transport doesn't follow redirects. Set `OPENCODE_PROVIDER_PROXY_LOG_DIR` to write `opencode-provider-proxy-debug.log` there. It records route activity, target hosts and status, without URLs containing paths/query strings, credentials, or request and response bodies.
+
+## Develop
+
+```sh
+npm ci
+npm run typecheck
+npm test
 ```
 
-## How it works
-
-At load time the plugin:
-
-1. Reads the host → proxy map and installs **one** idempotent interceptor over the global `fetch`.
-2. For each request, it extracts the host and looks it up in the map.
-   - **Match** → the request is sent through the proxy using raw TCP sockets ([netbun](https://github.com/phederal/netbun)), preserving method, headers, and body.
-   - **No match** → it falls through to the original `fetch`, completely untouched (so OpenCode's own plugin / auth / update / telemetry traffic is never proxied).
-
-Routing on the **global `fetch`** is what makes a single mechanism cover both token scenarios, because OpenCode's provider SDKs read `globalThis.fetch` at call time:
-
-- **Static-apiKey providers** already carry their key in the request headers and call the global `fetch` → intercepted and proxied.
-- **GitHub Copilot** uses a dynamic OAuth `Bearer` token that OpenCode injects via its own `options.fetch` wrapper, which then calls the **bare** global `fetch`. This plugin **never touches `options.fetch`**, so Copilot's wrapper keeps adding the fresh `Bearer` token and its outbound call still lands in our interceptor and gets proxied. (Overwriting `options.fetch` is exactly what previously caused the `400 missing required Authorization header` error — this design avoids it.)
-
-A request whose `input` is a `Request` object has its headers re-merged so a caller-supplied `init.headers` cannot accidentally drop the `Authorization` header. A recursion guard (`AsyncLocalStorage`) ensures the proxied send does not re-enter the interceptor.
-
-## Bun / runtime compatibility
-
-Proxying is implemented with raw TCP sockets (via netbun's HTTP-`CONNECT` / SOCKS implementation) rather than a Node `http`/`https` agent. This sidesteps Bun's historical issue of ignoring custom agents ([oven-sh/bun#15499](https://github.com/oven-sh/bun/issues/15499)) and works consistently across runtimes. netbun is bundled into the published file, so the package has **zero runtime dependencies**.
-
-Common proxy software that works out of the box: Squid, tinyproxy, 3proxy, Dante (SOCKS), shadowsocks (`socks5`), and most corporate HTTP proxies.
-
-## Branches
-
-| Branch | Proxy mechanism |
-| --- | --- |
-| `master` (this) | netbun raw TCP sockets (HTTP CONNECT / SOCKS), works on all runtimes |
+To include the local end-to-end OpenCode test, set `OPENCODE_BIN` to the absolute path of an OpenCode V2 executable before running `npm test`. This test also needs `openssl` on `PATH` or an explicit `OPENSSL_BIN` to generate a temporary TLS certificate. It uses a temporary profile, two local proxies, a mock OpenAI server, and no real account. Run `npm run build` and include the updated `dist/index.js` when contributing changes.
 
 ## License
 
